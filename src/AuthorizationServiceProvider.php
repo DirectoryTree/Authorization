@@ -2,9 +2,8 @@
 
 namespace DirectoryTree\Authorization;
 
-use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
-use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Facades\Gate;
 use Laravel\Octane\Contracts\Client as OctaneClient;
 use Laravel\Octane\Events\RequestReceived;
 use Laravel\Octane\Events\TaskReceived;
@@ -27,33 +26,28 @@ class AuthorizationServiceProvider extends ServiceProvider
             ], 'authorization-migrations');
         }
 
-        // Register the permissions.
-        if (Authorization::$registersInGate) {
-            if ($this->app->bound(OctaneClient::class)) {
-                $this->app->booted(function () {
-                    $this->registerOctaneListeners();
-                });
-            } else {
-                $this->app->make(PermissionRegistrar::class)->register();
-            }
+        if (! Authorization::$registersInGate) {
+            return;
         }
-    }
 
-    /**
-     * Load current permissions into the gate for each Octane operation.
-     */
-    protected function registerOctaneListeners(): void
-    {
-        $this->app['events']->listen(
-            [RequestReceived::class, TaskReceived::class, TickReceived::class],
-            static function ($event): void {
-                $gate = clone $event->sandbox->make(Gate::class);
-                $event->sandbox->instance(Gate::class, $gate);
-                Facade::clearResolvedInstance(Gate::class);
+        if (! $this->app->bound(OctaneClient::class)) {
+            app(PermissionRegistrar::class)->register();
 
-                $event->sandbox->make(PermissionRegistrar::class)->register();
-            }
-        );
+            return;
+        }
+
+        // Keep database permissions off the worker's Gate so deleted permissions
+        // aren't carried over when the next request begins.
+        $this->app->booted(function () {
+            $this->app['events']->listen(
+                [RequestReceived::class, TaskReceived::class, TickReceived::class],
+                static function () {
+                    Gate::swap(clone Gate::getFacadeRoot());
+
+                    app(PermissionRegistrar::class)->register();
+                }
+            );
+        });
     }
 
     /**
