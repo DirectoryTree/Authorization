@@ -26,14 +26,6 @@ class AuthorizationServiceProvider extends ServiceProvider
             return;
         }
 
-        // Keep the existing registration for Laravel 5, where early releases
-        // ignore the return value of Gate::after().
-        if (version_compare($this->app->version(), '6.0', '<')) {
-            app(PermissionRegistrar::class)->register();
-
-            return;
-        }
-
         Gate::after(static function ($user, $ability, $result, $arguments) {
             if (! is_null($result) || Gate::has($ability)) {
                 return;
