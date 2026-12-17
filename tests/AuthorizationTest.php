@@ -4,9 +4,6 @@ namespace DirectoryTree\Authorization\Tests;
 
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
-use DirectoryTree\Authorization\AuthorizationServiceProvider;
-use Laravel\Octane\Contracts\Client;
-use Laravel\Octane\Events\RequestReceived;
 use DirectoryTree\Authorization\Authorization;
 use DirectoryTree\Authorization\PermissionRegistrar;
 
@@ -879,10 +876,32 @@ class AuthorizationTest extends TestCase
         $this->assertInstanceOf(Authorization::permissionModel(), $admin->revoke($editUser));
     }
 
-    public function test_permissions_are_refreshed_without_replacing_application_gate_rules()
+    public function test_gate_checks_use_current_permissions()
     {
-        $this->app->instance(Client::class, new \stdClass);
-        (new AuthorizationServiceProvider($this->app))->boot();
+        $user = $this->createUser(['name' => 'John Doe']);
+        $gate = Gate::forUser($user);
+
+        $this->assertFalse($gate->allows('users.create'));
+
+        $permission = $this->createPermission(['name' => 'users.create', 'label' => 'Create']);
+        $user->grant($permission);
+
+        $this->assertTrue($gate->allows('users.create'));
+        $this->assertFalse(Gate::forUser(null)->allows('users.create'));
+
+        $permission->delete();
+
+        $this->assertFalse($gate->allows('users.create'));
+    }
+
+    public function test_permissions_respect_application_gate_decisions()
+    {
+        $user = $this->createUser(['name' => 'John Doe']);
+        $user->grant($this->createPermission(['name' => 'users.create', 'label' => 'Create']));
+
+        Gate::define('users.create', function ($user) {
+            return false;
+        });
 
         Gate::before(function ($user, $ability) {
             if ($ability === 'dashboard') {
@@ -890,26 +909,44 @@ class AuthorizationTest extends TestCase
             }
         });
 
+        $this->assertFalse($user->can('users.create'));
+        $this->assertTrue($user->can('dashboard'));
+    }
+
+    public function test_permissions_do_not_override_a_policy_that_returns_null()
+    {
+        $user = $this->createUser(['name' => 'John Doe']);
+        $user->grant($this->createPermission(['name' => 'update', 'label' => 'Update']));
+
+        $policy = new class {
+            public function update($user, $model)
+            {
+                return null;
+            }
+        };
+
+        Gate::policy(get_class($user), get_class($policy));
+
+        $this->assertFalse($user->can('update', $user));
+    }
+
+    public function test_permissions_can_be_explicitly_registered_as_named_abilities()
+    {
         $user = $this->createUser(['name' => 'John Doe']);
         $permission = $this->createPermission(['name' => 'users.create', 'label' => 'Create']);
         $user->grant($permission);
 
-        $gate = Gate::getFacadeRoot();
+        $this->assertFalse(Gate::has('users.create'));
 
-        $this->app['events']->dispatch(RequestReceived::class);
+        app(PermissionRegistrar::class)->register();
 
         $this->assertTrue(Gate::has('users.create'));
-        $this->assertTrue(Gate::forUser($user)->allows('users.create'));
-        $this->assertFalse($gate->has('users.create'));
+        $this->assertTrue($user->can('users.create'));
 
-        $permission->delete();
+        $permission->update(['name' => 'users.invite']);
 
-        Gate::swap($gate);
-        $this->app['events']->dispatch(RequestReceived::class);
-
-        $this->assertFalse(Gate::has('users.create'));
-        $this->assertFalse(Gate::forUser($user)->allows('users.create'));
-        $this->assertTrue(Gate::forUser($user)->allows('dashboard'));
+        $this->assertFalse($user->can('users.create'));
+        $this->assertTrue($user->can('users.invite'));
     }
 
     public function test_permissions_are_cached_in_registrar()

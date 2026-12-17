@@ -471,23 +471,25 @@ public function boot()
 
 ### Gate Registration
 
-By default all permissions you create are registered in Laravel's Gate.
+On Laravel 6 and later, `$user->can()`, `Gate::allows()` and `@can` check the current
+permissions when Laravel has no matching gate or policy. This lets you create,
+rename or delete permissions without restarting a worker.
 
-If you would like to disable this, call `Authorization::disableGateRegistration` in your `AuthServiceProvider`:
+`Gate::has()` and `Gate::abilities()` only report explicitly defined abilities.
+If you need those methods to include permission names, call
+`app(PermissionRegistrar::class)->register()` after creating your permissions.
+The list reflects the names at registration time. Access checks still use the
+current permissions. Laravel 5 keeps automatic registration at boot.
+
+To disable automatic permission checks, add this to your application's
+`AppServiceProvider` before the package boots.
 
 ```php
 use DirectoryTree\Authorization\Authorization;
 
-/**
- * Register any authentication / authorization services.
- *
- * @return void
- */
-public function boot()
+public function register()
 {
-    $this->registerPolicies();
-
-    Authorization::disableGateRegistration();
+    app(Authorization::class)->disableGateRegistration();
 }
 ```
 
@@ -557,19 +559,11 @@ Route::get('users', [
 
 ### Running Tests
 
-To run your applications tests, **you must** instantiate the `PermissionRegistrar`
-inside your `TestCase::setUp()` method **before** running your
-tests for permissions to register properly:
+On Laravel 6 and later you can check permissions as soon as you grant them
+in your test. On Laravel 5, call the registrar after creating your permissions.
 
 ```php
 use DirectoryTree\Authorization\PermissionRegistrar;
-```
 
-```php
-protected function setUp() : void
-{
-    parent::setUp();
-
-    app(PermissionRegistrar::class)->register();
-}
+app(PermissionRegistrar::class)->register();
 ```

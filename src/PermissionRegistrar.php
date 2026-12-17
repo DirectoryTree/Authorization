@@ -41,11 +41,29 @@ class PermissionRegistrar
      */
     public function register()
     {
-        // Dynamically register permissions with Laravel's Gate.
         foreach ($this->getPermissions() as $permission) {
-            $this->gate->define($permission->name, function ($user) use ($permission) {
-                return $user->hasPermission($permission);
+            $name = $permission->name;
+
+            $this->gate->define($name, static function ($user) use ($name) {
+                return app(self::class)->check($user, $name);
             });
+        }
+    }
+
+    /**
+     * Check the user's access to a database permission.
+     *
+     * @param mixed  $user
+     * @param string $ability
+     *
+     * @return bool|null
+     */
+    public function check($user, $ability)
+    {
+        foreach ($this->getPermissions() as $permission) {
+            if ($permission->name === $ability) {
+                return $user->hasPermission($permission);
+            }
         }
     }
 

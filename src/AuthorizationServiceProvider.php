@@ -4,10 +4,6 @@ namespace DirectoryTree\Authorization;
 
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
 use Illuminate\Support\Facades\Gate;
-use Laravel\Octane\Contracts\Client as OctaneClient;
-use Laravel\Octane\Events\RequestReceived;
-use Laravel\Octane\Events\TaskReceived;
-use Laravel\Octane\Events\TickReceived;
 
 class AuthorizationServiceProvider extends ServiceProvider
 {
@@ -30,23 +26,24 @@ class AuthorizationServiceProvider extends ServiceProvider
             return;
         }
 
-        if (! $this->app->bound(OctaneClient::class)) {
+        // Keep the existing registration for Laravel 5, where early releases
+        // ignore the return value of Gate::after().
+        if (version_compare($this->app->version(), '6.0', '<')) {
             app(PermissionRegistrar::class)->register();
 
             return;
         }
 
-        // Keep database permissions off the worker's Gate so deleted permissions
-        // aren't carried over when the next request begins.
-        $this->app->booted(function () {
-            $this->app['events']->listen(
-                [RequestReceived::class, TaskReceived::class, TickReceived::class],
-                static function () {
-                    Gate::swap(clone Gate::getFacadeRoot());
+        Gate::after(static function ($user, $ability, $result, $arguments) {
+            if (! is_null($result) || Gate::has($ability)) {
+                return;
+            }
 
-                    app(PermissionRegistrar::class)->register();
-                }
-            );
+            if (isset($arguments[0]) && Gate::getPolicyFor($arguments[0])) {
+                return;
+            }
+
+            return app(PermissionRegistrar::class)->check($user, $ability);
         });
     }
 
