@@ -3,6 +3,7 @@
 namespace DirectoryTree\Authorization;
 
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
+use Illuminate\Support\Facades\Gate;
 
 class AuthorizationServiceProvider extends ServiceProvider
 {
@@ -21,10 +22,21 @@ class AuthorizationServiceProvider extends ServiceProvider
             ], 'authorization-migrations');
         }
 
-        // Register the permissions.
-        if (Authorization::$registersInGate) {
-            app(PermissionRegistrar::class)->register();
+        if (! Authorization::$registersInGate) {
+            return;
         }
+
+        Gate::after(static function ($user, $ability, $result, $arguments) {
+            if (! is_null($result) || Gate::has($ability)) {
+                return;
+            }
+
+            if (isset($arguments[0]) && Gate::getPolicyFor($arguments[0])) {
+                return;
+            }
+
+            return app(PermissionRegistrar::class)->check($user, $ability);
+        });
     }
 
     /**

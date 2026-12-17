@@ -37,7 +37,9 @@
 
 ## Installation
 
-To get started, install Authorization via the Composer package manager:
+Authorization supports Laravel 12 on PHP 8.2 or later and Laravel 13 on PHP 8.3 or later.
+
+Install the package with Composer.
 
 ```bash
 composer require directorytree/authorization
@@ -99,20 +101,13 @@ By default, the `App\Models\User` class is registered as the authorizable user m
 
 You're free to extend the models used internally by Authorization, or create your own.
 
-Instruct Authorization to use your own models via the `Authorization` class in your `AuthServiceProvider`:
+Configure your models in the `boot` method of your `AppServiceProvider`.
 
 ```php
 use DirectoryTree\Authorization\Authorization;
 
-/**
- * Register any authentication / authorization services.
- *
- * @return void
- */
-public function boot()
+public function boot(): void
 {
-    $this->registerPolicies();
-
     Authorization::useUserModel(\App\Models\User::class);
     Authorization::useRoleModel(\App\Models\Role::class);
     Authorization::usePermissionModel(\App\Models\Permission::class);
@@ -308,12 +303,14 @@ if (Auth::user()->can('users.create')) {
 }
 ```
 
-Using Laravel's native `authorize()` method in your controllers:
+In a controller, use `Gate::authorize()` to require a permission.
 
 ```php
+use Illuminate\Support\Facades\Gate;
+
 public function create()
 {
-    $this->authorize('users.create');
+    Gate::authorize('users.create');
 
     User::create(['...']);
 }
@@ -407,20 +404,13 @@ By default all permissions are cached to prevent them from being retrieved on ev
 
 This cache is automatically flushed when permissions are created, updated, or deleted.
 
-If you would like to disable the cache, call `Authorization::disablePermissionCache` in your `AuthServiceProvider`:
+To disable caching, call `Authorization::disablePermissionCache` in your `AppServiceProvider`.
 
 ```php
 use DirectoryTree\Authorization\Authorization;
 
-/**
- * Register any authentication / authorization services.
- *
- * @return void
- */
-public function boot()
+public function boot(): void
 {
-    $this->registerPolicies();
-
     Authorization::disablePermissionCache();
 }
 ```
@@ -429,20 +419,13 @@ public function boot()
 
 By default, the permission cache key is `authorization.permissions`.
 
-To alter the cache key, call `Authorization::cacheKey` in your `AuthServiceProvider`:
+To change the cache key, call `Authorization::cacheKey` in your `AppServiceProvider`.
 
 ```php
 use DirectoryTree\Authorization\Authorization;
 
-/**
- * Register any authentication / authorization services.
- *
- * @return void
- */
-public function boot()
+public function boot(): void
 {
-    $this->registerPolicies();
-
     Authorization::cacheKey('my-key');
 }
 ```
@@ -451,125 +434,88 @@ public function boot()
 
 By default, the permission cache will expire daily.
 
-To alter this expiry date, call `Authorization::cacheExpiresIn` in your `AuthServiceProvider`:
+To change the expiry date, call `Authorization::cacheExpiresIn` in your `AppServiceProvider`.
 
 ```php
 use DirectoryTree\Authorization\Authorization;
 
-/**
- * Register any authentication / authorization services.
- *
- * @return void
- */
-public function boot()
+public function boot(): void
 {
-    $this->registerPolicies();
-
     Authorization::cacheExpiresIn(now()->addWeek());
 }
 ```
 
 ### Gate Registration
 
-By default all permissions you create are registered in Laravel's Gate.
+`$user->can()`, `Gate::allows()` and `@can` check the current
+permissions when Laravel has no matching gate or policy. This lets you create,
+rename or delete permissions without restarting a worker.
 
-If you would like to disable this, call `Authorization::disableGateRegistration` in your `AuthServiceProvider`:
+`Gate::has()` and `Gate::abilities()` only report explicitly defined abilities.
+If you need those methods to include permission names, call
+`app(PermissionRegistrar::class)->register()` after creating your permissions.
+The list reflects the names at registration time. Access checks still use the
+current permissions.
+
+To disable automatic permission checks, add this to your application's
+`AppServiceProvider` before the package boots.
 
 ```php
 use DirectoryTree\Authorization\Authorization;
 
-/**
- * Register any authentication / authorization services.
- *
- * @return void
- */
-public function boot()
+public function register()
 {
-    $this->registerPolicies();
-
-    Authorization::disableGateRegistration();
+    app(Authorization::class)->disableGateRegistration();
 }
 ```
 
 ### Middleware
 
-Authorization includes two useful middleware classes you can utilize for your routes.
-
-Insert them into your `app/Http/Kernel.php`:
+Register the `role` and `permission` aliases in the `withMiddleware` callback in
+`bootstrap/app.php`.
 
 ```php
-/**
- * The application's route middleware.
- *
- * These middleware may be assigned to groups or used individually.
- *
- * @var array
- */
-protected $routeMiddleware = [
-    'auth' => \App\Http\Middleware\Authenticate::class,
-    'auth.basic' => \Illuminate\Auth\Middleware\AuthenticateWithBasicAuth::class,
-    'guest' => \App\Http\Middleware\RedirectIfAuthenticated::class,
-    'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
+use DirectoryTree\Authorization\Middleware\PermissionMiddleware;
+use DirectoryTree\Authorization\Middleware\RoleMiddleware;
+use Illuminate\Foundation\Configuration\Middleware;
 
-    // The role middleware:
-    'role' => \DirectoryTree\Authorization\Middleware\RoleMiddleware::class,
-
-    // The permission middleware:
-    'permission' => \DirectoryTree\Authorization\Middleware\PermissionMiddleware::class,
-];
+// ...
+->withMiddleware(function (Middleware $middleware) {
+    $middleware->alias([
+        'role' => RoleMiddleware::class,
+        'permission' => PermissionMiddleware::class,
+    ]);
+})
 ```
 
-Once you've added them, you can start using them.
-
-> **Note**: When a user does not meet the requirements using the middleware, a 403 HTTP exception is thrown.
-
-To guard a route to only allow specific permissions:
+Apply these aliases to authenticated routes. When you provide multiple roles or
+permissions, the user must have all of them. Otherwise the middleware returns a
+403 response.
 
 ```php
-Route::get('users', [
-    'uses' => 'UsersController@index',
-    'middleware' => 'permission:users.index',
-]);
+use App\Http\Controllers\UsersController;
+use Illuminate\Support\Facades\Route;
 
-// Multiple permissions:
-Route::get('users', [
-    'uses' => 'UsersController@index',
-    // Users must have index **and** create rights to access this route.
-    'middleware' => 'permission:users.index,users.create',
-]);
-```
+Route::get('users', [UsersController::class, 'index'])
+    ->middleware(['auth', 'permission:users.index,users.create']);
 
-To guard a route to allow a specific role:
-
-```php
-Route::get('users', [
-    'uses' => 'UsersController@index',
-    'middleware' => 'role:administrator',
-]);
-
-// Multiple roles:
-Route::get('users', [
-    'uses' => 'UsersController@index',
-    // Users must be an administrator **and** a member to access this route.
-    'middleware' => 'role:administrator,member',
-]);
+Route::get('users/{user}', [UsersController::class, 'show'])
+    ->middleware(['auth', 'role:administrator']);
 ```
 
 ### Running Tests
 
-To run your applications tests, **you must** instantiate the `PermissionRegistrar`
-inside your `TestCase::setUp()` method **before** running your
-tests for permissions to register properly:
+You can check permissions as soon as you grant them in your test. No additional
+Gate setup is required.
 
 ```php
-use DirectoryTree\Authorization\PermissionRegistrar;
-```
+use App\Models\User;
+use DirectoryTree\Authorization\Permission;
 
-```php
-protected function setUp() : void
-{
-    parent::setUp();
+$user = User::factory()->create();
+$permission = Permission::create(['name' => 'users.create', 'label' => 'Create users']);
 
-    app(PermissionRegistrar::class)->register();
-}
+$user->grant($permission);
+
+$this->assertTrue($user->can('users.create'));
 ```

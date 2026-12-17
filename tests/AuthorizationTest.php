@@ -3,6 +3,7 @@
 namespace DirectoryTree\Authorization\Tests;
 
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Gate;
 use DirectoryTree\Authorization\Authorization;
 use DirectoryTree\Authorization\PermissionRegistrar;
 
@@ -873,6 +874,79 @@ class AuthorizationTest extends TestCase
 
         $this->assertInstanceOf(Authorization::permissionModel(), $admin->revoke($editUser));
         $this->assertInstanceOf(Authorization::permissionModel(), $admin->revoke($editUser));
+    }
+
+    public function test_gate_checks_use_current_permissions()
+    {
+        $user = $this->createUser(['name' => 'John Doe']);
+        $gate = Gate::forUser($user);
+
+        $this->assertFalse($gate->allows('users.create'));
+
+        $permission = $this->createPermission(['name' => 'users.create', 'label' => 'Create']);
+        $user->grant($permission);
+
+        $this->assertTrue($gate->allows('users.create'));
+        $this->assertFalse(Gate::forUser(null)->allows('users.create'));
+
+        $permission->delete();
+
+        $this->assertFalse($gate->allows('users.create'));
+    }
+
+    public function test_permissions_respect_application_gate_decisions()
+    {
+        $user = $this->createUser(['name' => 'John Doe']);
+        $user->grant($this->createPermission(['name' => 'users.create', 'label' => 'Create']));
+
+        Gate::define('users.create', function ($user) {
+            return false;
+        });
+
+        Gate::before(function ($user, $ability) {
+            if ($ability === 'dashboard') {
+                return true;
+            }
+        });
+
+        $this->assertFalse($user->can('users.create'));
+        $this->assertTrue($user->can('dashboard'));
+    }
+
+    public function test_permissions_do_not_override_a_policy_that_returns_null()
+    {
+        $user = $this->createUser(['name' => 'John Doe']);
+        $user->grant($this->createPermission(['name' => 'update', 'label' => 'Update']));
+
+        $policy = new class {
+            public function update($user, $model)
+            {
+                return null;
+            }
+        };
+
+        Gate::policy(get_class($user), get_class($policy));
+
+        $this->assertFalse($user->can('update', $user));
+    }
+
+    public function test_permissions_can_be_explicitly_registered_as_named_abilities()
+    {
+        $user = $this->createUser(['name' => 'John Doe']);
+        $permission = $this->createPermission(['name' => 'users.create', 'label' => 'Create']);
+        $user->grant($permission);
+
+        $this->assertFalse(Gate::has('users.create'));
+
+        app(PermissionRegistrar::class)->register();
+
+        $this->assertTrue(Gate::has('users.create'));
+        $this->assertTrue($user->can('users.create'));
+
+        $permission->update(['name' => 'users.invite']);
+
+        $this->assertFalse($user->can('users.create'));
+        $this->assertTrue($user->can('users.invite'));
     }
 
     public function test_permissions_are_cached_in_registrar()
